@@ -5,6 +5,7 @@ Run:  python3 -m service.test_run              # fake LLM (fast, no Ollama neede
 """
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
 
@@ -50,6 +51,9 @@ show("bob reads alice's", c.get(f"/resumes/{rid}", headers=auth(bob)))
 show("read missing", c.get("/resumes/9999", headers=auth(alice)))
 show("create, text too short", c.post("/resumes", json={"text": "too short"}, headers=auth(alice)))
 
-burst = [c.post("/resumes", json={"text": TEXT}, headers=auth(bob)) for _ in range(8)]
+# A burst = 8 requests at the SAME time (sent one-by-one, slow LLM calls let the bucket refill)
+with ThreadPoolExecutor(8) as pool:
+    burst = list(pool.map(lambda _: c.post("/resumes", json={"text": TEXT}, headers=auth(bob)), range(8)))
+burst.sort(key=lambda b: b.status_code)
 print(f"{'8-request burst (bob)':<34} {' '.join(str(b.status_code) for b in burst)}"
       f"  Retry-After={burst[-1].headers.get('Retry-After')}")
