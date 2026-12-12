@@ -1,6 +1,7 @@
 """Run every scenario in order against a fresh database and print a status table.
 
-Run:  python3 -m service.test_run
+Run:  python3 -m service.test_run              # fake LLM (fast, no Ollama needed)
+      REAL_LLM=1 MODEL=llama2 python3 -m service.test_run   # real Ollama calls (slow)
 """
 import os
 import tempfile
@@ -8,10 +9,16 @@ import tempfile
 os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
 
 from fastapi.testclient import TestClient  # noqa: E402
-from service.app import app  # noqa: E402
+import service.app as svc  # noqa: E402
+from resume_parser import Resume  # noqa: E402
 
-c = TestClient(app)
-TEXT = "Jane Doe\njane@example.com\nSkills: Python, SQL, FastAPI"
+if not os.getenv("REAL_LLM"):  # swap only the LLM call; the API code under test is unchanged
+    fake = Resume(name="Jane Doe", email="jane@example.com",
+                  skills=["Python", "SQL", "FastAPI"], years_experience=3, jobs=[])
+    svc.extract = lambda text: (fake, 1, [])
+
+c = TestClient(svc.app)
+TEXT = "Jane Doe\njane@example.com\nSkills: Python, SQL, FastAPI\nData Engineer, Acme Corp 2022 - Present"
 
 
 def show(step, r, extra=""):

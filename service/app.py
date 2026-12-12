@@ -8,7 +8,6 @@ Run:  uvicorn service.app:app --reload   then open http://127.0.0.1:8000/docs
 import hashlib
 import json
 import os
-import re
 import secrets
 import sqlite3
 import threading
@@ -16,7 +15,10 @@ import time
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
+import ollama
 from pydantic import BaseModel, Field
+
+from resume_parser import Resume, extract  # Chapter 3 pipeline: prompt -> LLM -> validate -> retry
 
 DB_PATH = os.getenv("DB_PATH", "resumes.db")
 app = FastAPI(title="Resume Service")
@@ -62,15 +64,9 @@ class ResumeIn(BaseModel):
     text: str = Field(min_length=20, max_length=20_000)
 
 
-class ResumeData(BaseModel):
-    name: str
-    email: Optional[str] = None
-    skills: list[str] = []
-
-
 class ResumeOut(BaseModel):
     id: int
-    resume: ResumeData
+    resume: Resume
 
 
 # ---------- AuthN: who are you? ----------
@@ -135,16 +131,16 @@ class TokenBucket:
 limiter = TokenBucket()
 
 
-# ---------- Extract: Chapter 3's LLM step (stubbed here) ----------
-def extract_resume(text: str) -> ResumeData:
-    """Stub. Swap in resume_parser.extract() to use the real LLM."""
-    email = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", text)
-    skills = re.search(r"skills?:\s*(.+)", text, re.IGNORECASE)
-    return ResumeData(
-        name=text.strip().splitlines()[0][:100],
-        email=email.group(0) if email else None,
-        skills=[s.strip() for s in skills.group(1).split(",")] if skills else [],
-    )
+# ---------- Extract: Chapter 3's LLM step (resume_parser.extract) ----------
+def extract_resume(text: str) -> Resume:
+    try:
+        resume, attempts, failed = extract(text)  # LLM + Pydantic + one retry
+    except (ConnectionError, ollama.ResponseError) as e:
+        raise HTTPException(503, f"LLM unavailable: {e}")
+    if resume is None:  # still invalid after the retry -> human review
+        raise HTTPException(422, {"message": "Could not extract a valid resume; needs human review",
+                                  "errors": [f["errors"] for f in failed]})
+    return resume
 
 
 # ---------- Resumes ----------
@@ -169,7 +165,7 @@ def create_resume(body: ResumeIn, response: Response,
         raise HTTPException(429, "Too many requests",
                             headers={"Retry-After": str(max(1, round(wait)))})
 
-    resume = extract_resume(body.text)  # slow AI step (stub)
+    resume = extract_resume(body.text)  # slow AI step
 
     try:
         with db:  # ONE transaction: both or neither

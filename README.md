@@ -13,11 +13,12 @@ Results land in `output/accepted/` or `output/review_queue/`, tagged with `promp
 
 ## Resume Service (REST API)
 
-`POST /resumes`: Validate (422) → AuthN (401) → Idempotency (replay) → Rate limit (429) → Extract (stub) → one transaction (201)
+`POST /resumes`: Validate (422) → AuthN (401) → Idempotency (replay) → Rate limit (429) → Extract (resume_parser LLM step) → one transaction (201)
 `GET /resumes/{id}`: adds AuthZ, so only the owner can read it (403)
 
 ```bash
 pip install -r requirements.txt
 uvicorn service.app:app --reload     # then open http://127.0.0.1:8000/docs
-python3 -m service.test_run          # runs every scenario and prints status codes
+python3 -m service.test_run          # every scenario, fake LLM (fast)
+REAL_LLM=1 MODEL=llama2 python3 -m service.test_run   # same, real Ollama calls
 ```
